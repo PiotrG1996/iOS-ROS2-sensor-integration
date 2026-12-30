@@ -4,7 +4,6 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <usbmuxd.h>
 
 #include <algorithm>
 #include <cerrno>
@@ -12,9 +11,14 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <poll.h>
 #include <rclcpp/rclcpp.hpp>
 #include <stdexcept>
 #include <thread>
+
+#ifdef SENSORSTREAM_HAS_USBMUXD
+#include <usbmuxd.h>
+#endif
 
 namespace sensorstream {
 
@@ -138,6 +142,12 @@ static void dispatch_protobuf(const uint8_t* data, size_t len,
   }
 }
 
+static void publish_mode(const MessageCallbacks& cb, const char* mode) {
+  if (cb.on_mode) {
+    cb.on_mode(mode);
+  }
+}
+
 // -------------------------
 // USB handler (PeerTalk)
 // -------------------------
@@ -156,6 +166,8 @@ static bool handle_usb_connection(int sock, const MessageCallbacks& cb,
   size_t offset = 0;
   bool ever_received_data = false;
 
+  publish_mode(cb, "usb_waiting");
+
   while (!stop_flag.load()) {
     uint8_t tmp[RECV_BUF_SIZE];
     ssize_t n = recv(sock, tmp, sizeof(tmp), 0);
@@ -169,6 +181,7 @@ static bool handle_usb_connection(int sock, const MessageCallbacks& cb,
     if (!ever_received_data) {
       ever_received_data = true;
       RCLCPP_INFO(logger(), "USB: iPhone connected");
+      publish_mode(cb, "usb_live");
     }
 
     buf.insert(buf.end(), tmp, tmp + n);
@@ -214,11 +227,13 @@ static bool handle_usb_connection(int sock, const MessageCallbacks& cb,
   if (ever_received_data) {
     RCLCPP_INFO(logger(), "USB: iPhone disconnected");
   }
+  publish_mode(cb, "waiting_for_iphone");
   return ever_received_data;
 }
 
 void start_usb_client(MessageCallbacks callbacks, int port,
                       const std::atomic<bool>& stop_flag) {
+#ifdef SENSORSTREAM_HAS_USBMUXD
   constexpr int RETRY_DELAY_S = 3;
   constexpr int POLL_DELAY_S  = 1;
   bool connect_fail_logged = false;
@@ -263,6 +278,12 @@ void start_usb_client(MessageCallbacks callbacks, int port,
       std::this_thread::sleep_for(std::chrono::seconds(RETRY_DELAY_S));
     }
   }
+#else
+  (void)callbacks;
+  (void)port;
+  (void)stop_flag;
+  RCLCPP_WARN(logger(), "USB transport is disabled at build time; install libusbmuxd-dev to enable it");
+#endif
 }
 
 // -------------------------
@@ -280,6 +301,7 @@ static void handle_wifi_connection(int sock, const sockaddr_in& addr,
   inet_ntop(AF_INET, &addr.sin_addr, addr_str, sizeof(addr_str));
   RCLCPP_INFO(logger(), "WiFi connection established with %s:%d",
               addr_str, ntohs(addr.sin_port));
+  publish_mode(cb, "wifi_live");
 
   std::vector<uint8_t> buf;
   buf.reserve(RECV_BUF_SIZE * 4);
@@ -296,11 +318,13 @@ static void handle_wifi_connection(int sock, const sockaddr_in& addr,
       if (errno == EAGAIN || errno == EWOULDBLOCK) continue;  // timeout, re-check stop flag
       RCLCPP_ERROR(logger(), "WiFi: recv error from %s:%d: %s",
                    addr_str, ntohs(addr.sin_port), strerror(errno));
+      publish_mode(cb, "waiting_for_iphone");
       break;
     }
     if (n == 0) {
       RCLCPP_INFO(logger(), "WiFi connection closed by %s:%d",
                   addr_str, ntohs(addr.sin_port));
+      publish_mode(cb, "waiting_for_iphone");
       break;
     }
 
@@ -356,7 +380,6 @@ void start_wifi_server(MessageCallbacks callbacks, int port,
 
   int opt = 1;
   setsockopt(server_sock, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
-  set_recv_timeout(server_sock, 200);  // so accept() wakes up to re-check stop_flag
 
   sockaddr_in addr{};
   addr.sin_family      = AF_INET;
@@ -371,6 +394,24 @@ void start_wifi_server(MessageCallbacks callbacks, int port,
   RCLCPP_INFO(logger(), "WiFi server listening on 0.0.0.0:%d", port);
 
   while (!stop_flag.load()) {
+    pollfd pfd{};
+    pfd.fd = server_sock;
+    pfd.events = POLLIN;
+
+    const int poll_result = poll(&pfd, 1, 200);
+    if (poll_result < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      if (!stop_flag.load()) {
+        RCLCPP_ERROR(logger(), "WiFi: poll failed: %s", strerror(errno));
+      }
+      continue;
+    }
+    if (poll_result == 0 || !(pfd.revents & POLLIN)) {
+      continue;
+    }
+
     sockaddr_in client_addr{};
     socklen_t client_len = sizeof(client_addr);
     int client_sock = accept(server_sock,

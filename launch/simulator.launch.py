@@ -1,21 +1,27 @@
 from launch import LaunchDescription
 from launch_ros.actions import Node
 import os
+import sys
 
-def load_file(package_dir, relative_path):
-    path = os.path.join(package_dir, relative_path)
-    with open(path, 'r') as fh:
-        return fh.read()
+sys.path.insert(0, os.path.dirname(__file__))
+
+from launch_common import load_text_file
 
 def generate_launch_description():
     this_dir = os.path.dirname(__file__)
     urdf_path = os.path.join(this_dir, '..', 'urdf', 'iphone.urdf')
-    robot_desc = ''
-    try:
-        with open(urdf_path, 'r') as f:
-            robot_desc = f.read()
-    except Exception:
-        robot_desc = ''
+    robot_desc = load_text_file(urdf_path)
+
+    robot_description_publisher = Node(
+        package='sensorstream_driver',
+        executable='robot_description_publisher',
+        name='robot_description_publisher',
+        output='screen',
+        parameters=[{
+            'urdf_path': urdf_path,
+            'topic_name': '/robot_description',
+        }]
+    )
 
     simulator = Node(
         package='sensorstream_driver',
@@ -34,5 +40,6 @@ def generate_launch_description():
 
     return LaunchDescription([
         simulator,
+        robot_description_publisher,
         rsp,
     ])

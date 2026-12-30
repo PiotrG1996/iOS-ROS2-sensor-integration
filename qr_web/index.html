@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>SensorStream QR</title>
+        <style>
+            body { font-family: sans-serif; margin: 2rem; text-align: center; background: #0f1318; color: #e9eef3; }
+            .card { display: inline-block; background: #161c24; padding: 1.5rem; border-radius: 14px; }
+            img { background: white; padding: 10px; border-radius: 10px; }
+            code { font-size: 1.1rem; }
+            .state { margin-top: 0.75rem; opacity: 0.9; }
+            .state b { color: #7ee787; }
+        </style>
+    </head>
+    <body>
+        <div class="card">
+            <h2>SensorStream WiFi Endpoint</h2>
+            <p><code>150.254.132.33:5678</code></p>
+            <img alt="SensorStream QR" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAASIAAAEiAQAAAAB1xeIbAAABkUlEQVR4nO2YQY6cMBBFX8VILGlpDmTfLMrN4Ch9A7xsyejPAns6PRMp2RAYqFpYGJ7EV+lTlMvE32P68Q8QOOWUU045dXTKanRANoPc7qRddV2CipKkGSwRZIkgSdIr9f91XYLK1eMah4cBUD+DnXVdippu4WvbeQBdJ6S6T3uDrmz6RqdatNwPAjIIFlO92lHXhajJzMxuYCn3ssSytjl76zo1tfr+6XHBw/Tq+uOqPwNlKXfrAqvvwRKL+35LirWP1xwEQwGGgsZB0jiU2viPR1X/vam15hhgmlIvI/eyeO+KxXsv20vXFajV90RJ8OH21wfu+22p3KExmxHnIOIc5OfaralW71s080tElfrUfb8h9ZxjamQx+zkD5N5naVtSv5d1zaEu40ez477fjmq5n6GW+uevtw2SPffbUJ9naSK/FU0WCnFcTHvpuiJlCYDhYfp1C6rb/XWdkfoyx5xumOK9w+K9jRQOq/57UzX305rmgEWBxbF0QCh+rt2Q+sMcEwRBQMHrvVNOOeXUSah3g9/mmGCDReAAAAAASUVORK5CYII=" />
+            <p class="state">Backend state: <b id="mode">waiting_for_iphone</b></p>
+            <p>Scan this from your iPhone SensorStream app.</p>
+        </div>
+        <script>
+            console.log('SensorStream endpoint', "150.254.132.33:5678");
+            function setModeText(mode) {
+                const el = document.getElementById('mode');
+                el.textContent = mode;
+                if (mode === 'wifi_live' || mode === 'usb_live') {
+                    el.style.color = '#7ee787';
+                } else if (mode === 'waiting_for_iphone') {
+                    el.style.color = '#f7d869';
+                } else {
+                    el.style.color = '#f16b6b';
+                }
+            }
+
+            if (!!window.EventSource) {
+                const es = new EventSource('/events');
+                es.onmessage = function(e) {
+                    setModeText(e.data.trim());
+                };
+                es.onerror = function() {
+                    // fallback polling after error
+                    setTimeout(() => location.reload(), 5000);
+                };
+            } else {
+                // Fallback polling
+                async function refreshMode() {
+                    try {
+                        const res = await fetch('/mode.txt', { cache: 'no-store' });
+                        const text = await res.text();
+                        const mode = text.trim() || 'waiting_for_iphone';
+                        setModeText(mode);
+                    } catch (err) {
+                        setModeText('waiting_for_iphone');
+                    }
+                }
+                refreshMode();
+                setInterval(refreshMode, 1000);
+            }
+        </script>
+    </body>
+</html>

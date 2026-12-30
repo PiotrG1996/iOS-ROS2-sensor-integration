@@ -33,6 +33,7 @@ using OnDepth      = std::function<void(DepthFrame)>;
 using OnImu        = std::function<void(sensor::IMUData)>;
 using OnGps        = std::function<void(sensor::NavSatFix)>;
 using OnPointCloud = std::function<void(sensor::PointCloud2)>;
+using OnMode       = std::function<void(const std::string&)>;
 
 struct MessageCallbacks {
   OnCamera     on_camera;
@@ -40,6 +41,7 @@ struct MessageCallbacks {
   OnImu        on_imu;
   OnGps        on_gps;
   OnPointCloud on_pointcloud;
+  OnMode       on_mode;
 };
 
 // -------------------------
